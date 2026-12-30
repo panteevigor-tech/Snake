@@ -1,0 +1,171 @@
+name: Build Snake APK
+on: [push, workflow_dispatch]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Create project
+        run: |
+          mkdir -p app/src/main/java/com/example/snake
+
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          EOF
+
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.5.2' }
+          android {
+              namespace 'com.example.snake'
+              compileSdk 34
+              defaultConfig {
+                  applicationId 'com.example.snake'
+                  minSdk 24
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+              }
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <application android:label="Змейка">
+                  <activity android:name=".MainActivity"
+                      android:exported="true"
+                      android:screenOrientation="portrait"
+                      android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/java/com/example/snake/MainActivity.java <<'EOF'
+          package com.example.snake;
+
+          import android.app.Activity;
+          import android.content.Context;
+          import android.graphics.*;
+          import android.os.Bundle;
+          import android.view.*;
+          import java.util.*;
+
+          public class MainActivity extends Activity {
+              @Override protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  setContentView(new Game(this));
+              }
+
+              static class Game extends View implements Runnable {
+                  final int W = 18, H = 28;
+                  final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+                  final LinkedList<Point> snake = new LinkedList<>();
+                  final Random rnd = new Random();
+                  Point food;
+                  int dx, dy, lastDx, lastDy, score;
+                  boolean over;
+                  float sx, sy;
+
+                  Game(Context c) { super(c); reset(); }
+
+                  void reset() {
+                      snake.clear();
+                      for (int i = 0; i < 3; i++) snake.add(new Point(W / 2 - i, H / 2));
+                      dx = lastDx = 1; dy = lastDy = 0;
+                      score = 0; over = false;
+                      placeFood();
+                  }
+
+                  void placeFood() {
+                      do food = new Point(rnd.nextInt(W), rnd.nextInt(H));
+                      while (snake.contains(food));
+                  }
+
+                  @Override protected void onAttachedToWindow() {
+                      super.onAttachedToWindow();
+                      postDelayed(this, 200);
+                  }
+
+                  @Override protected void onDetachedFromWindow() {
+                      removeCallbacks(this);
+                      super.onDetachedFromWindow();
+                  }
+
+                  public void run() {
+                      if (!over && hasWindowFocus()) step();
+                      invalidate();
+                      postDelayed(this, Math.max(80, 200 - score * 4));
+                  }
+
+                  void step() {
+                      Point h = new Point(snake.getFirst().x + dx, snake.getFirst().y + dy);
+                      lastDx = dx; lastDy = dy;
+                      boolean eat = h.equals(food);
+                      if (!eat) snake.removeLast();
+                      if (h.x < 0 || h.y < 0 || h.x >= W || h.y >= H || snake.contains(h)) {
+                          over = true;
+                          return;
+                      }
+                      snake.addFirst(h);
+                      if (eat) { score++; placeFood(); }
+                  }
+
+                  @Override protected void onDraw(Canvas c) {
+                      float top = getHeight() * 0.08f;
+                      float s = Math.min(getWidth() / (float) W, (getHeight() - top) / H);
+                      float left = (getWidth() - s * W) / 2;
+                      c.drawColor(Color.BLACK);
+                      p.setColor(Color.rgb(25, 35, 30));
+                      c.drawRect(left, top, left + s * W, top + s * H, p);
+                      p.setColor(Color.RED);
+                      c.drawCircle(left + (food.x + .5f) * s, top + (food.y + .5f) * s, s * .4f, p);
+                      p.setColor(Color.GREEN);
+                      for (Point q : snake)
+                          c.drawRect(left + q.x * s + 2, top + q.y * s + 2,
+                                     left + (q.x + 1) * s - 2, top + (q.y + 1) * s - 2, p);
+                      p.setColor(Color.WHITE);
+                      p.setTextAlign(Paint.Align.CENTER);
+                      p.setTextSize(top * .45f);
+                      c.drawText("Счёт: " + score, getWidth() / 2f, top * .7f, p);
+                      if (over) c.drawText("Конец! Нажмите на экран", getWidth() / 2f, getHeight() / 2f, p);
+                  }
+
+                  @Override public boolean onTouchEvent(MotionEvent e) {
+                      if (e.getAction() == MotionEvent.ACTION_DOWN) {
+                          sx = e.getX(); sy = e.getY();
+                      } else if (e.getAction() == MotionEvent.ACTION_UP) {
+                          float x = e.getX() - sx, y = e.getY() - sy;
+                          if (over) reset();
+                          else if (Math.max(Math.abs(x), Math.abs(y)) > 30) {
+                              if (Math.abs(x) > Math.abs(y)) {
+                                  if (lastDx == 0) { dx = x > 0 ? 1 : -1; dy = 0; }
+                              } else if (lastDy == 0) { dy = y > 0 ? 1 : -1; dx = 0; }
+                          }
+                      }
+                      return true;
+                  }
+              }
+          }
+          EOF
+
+      - name: Build
+        run: gradle :app:assembleDebug
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: snake-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
